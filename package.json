@@ -1,0 +1,31 @@
+{
+  "name": "i-want-my-pencil-back",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Qvzkenzz/i-want-my-pencil-back.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Qvzkenzz/i-want-my-pencil-back/issues"
+  },
+  "homepage": "https://github.com/Qvzkenzz/i-want-my-pencil-back#readme",
+  "dependencies": {
+    "@fontsource/chewy": "^5.3.1",
+    "@fontsource/itim": "^5.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  },
+  "type": "module",
+  "private": true
+}
