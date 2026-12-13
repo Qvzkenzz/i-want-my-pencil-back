@@ -176,6 +176,10 @@ export const input = {
   heldTouch: false,
   mouseDown: false,
   secondary: 0,
+  look: { x: 0, y: 0 },   // accumulated camera-drag pixels (consumed by the game)
+  zoom: 0,                // accumulated wheel / pinch zoom
+  camSplit: false,        // touch: left half = joystick, right half = camera drag (set by the field)
+  consumeLook() { const l = { x: this.look.x, y: this.look.y, z: this.zoom }; this.look.x = this.look.y = 0; this.zoom = 0; return l; },
   get action() {
     return this.keys.has('Space') || this.keys.has('KeyF') || this.mouseDown || this.secondary > 0 || this.heldTouch;
   },
@@ -207,15 +211,26 @@ cvs.addEventListener('pointerdown', (e) => {
   try { cvs.setPointerCapture(e.pointerId); } catch (_) {}
   const p = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, t: performance.now(), moved: false, type: e.pointerType, joy: false };
   ptrs.set(e.pointerId, p);
-  if (e.pointerType === 'mouse') { input.mouseDown = true; }
-  else if (joyOwner === null) { joyOwner = e.pointerId; p.joy = true; input.joy.ox = e.clientX; input.joy.oy = e.clientY; }
-  else input.secondary++;
+  if (e.pointerType === 'mouse') { input.mouseDown = e.button === 0; p.cam = e.button !== 0; }
+  else if (joyOwner === null && !(input.camSplit && e.clientX > innerWidth * 0.5)) { joyOwner = e.pointerId; p.joy = true; input.joy.ox = e.clientX; input.joy.oy = e.clientY; }
+  else { p.cam = true; p.hold = true; p.held = false; }
 });
+cvs.addEventListener('wheel', (e) => { input.zoom += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });
 cvs.addEventListener('pointermove', (e) => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   p.x = e.clientX; p.y = e.clientY;
   let dx = p.x - p.sx, dy = p.y - p.sy;
-  if (!p.moved && Math.hypot(dx, dy) > 11) p.moved = true;
+  const fx = e.clientX - (p.lx ?? p.sx), fy = e.clientY - (p.ly ?? p.sy);
+  p.lx = e.clientX; p.ly = e.clientY;
+  if (!p.moved && Math.hypot(dx, dy) > 11) {
+    p.moved = true;
+    // a mouse drag turns the camera instead of plucking
+    if (p.type === 'mouse') { p.cam = true; input.mouseDown = false; }
+    // a camera finger that starts moving stops counting as "hold to pluck"
+    if (p.hold) { p.hold = false; if (p.held) { p.held = false; input.secondary = Math.max(0, input.secondary - 1); } }
+  }
+  if (p.cam && p.moved) { input.look.x += fx; input.look.y += fy; }
+  // two-finger pinch on the camera finger + joystick finger is ignored; pinch between two camera fingers zooms
   if (p.joy && p.moved) {
     const R = 60, d = Math.hypot(dx, dy);
     if (d > R * 1.25) { const k = (d - R * 1.25) / d; p.sx += dx * k; p.sy += dy * k; dx = p.x - p.sx; dy = p.y - p.sy; }
@@ -240,13 +255,16 @@ function endPtr(e) {
     lastTap = now;
   }
   if (p.type === 'mouse') input.mouseDown = false;
+  else if (p.cam) { if (p.held) input.secondary = Math.max(0, input.secondary - 1); }
   else if (p.joy) { joyOwner = null; input.joy.active = false; input.joy.x = input.joy.y = 0; input.heldTouch = false; joyEl.classList.remove('on'); }
-  else input.secondary = Math.max(0, input.secondary - 1);
 }
 cvs.addEventListener('pointerup', endPtr);
 cvs.addEventListener('pointercancel', endPtr);
 cvs.addEventListener('contextmenu', (e) => e.preventDefault());
 export function updateInputHold() {
+  // a still camera-side finger becomes "hold to keep plucking" after a moment
+  const now = performance.now();
+  for (const p of ptrs.values()) if (p.hold && !p.held && !p.moved && now - p.t > 280) { p.held = true; input.secondary++; }
   if (joyOwner !== null) {
     const p = ptrs.get(joyOwner);
     input.heldTouch = !!p && !p.moved && performance.now() - p.t > 320;

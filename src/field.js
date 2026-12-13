@@ -111,7 +111,8 @@ export function createField(ctx) {
   const player = rig.root;
   outdoor.add(player);
   player.position.set(GATE.x, 0, GATE.z + 3);
-  let yaw = 0, speed = 0, camYaw = 0;
+  let yaw = 0, speed = 0, camYaw = 0, camPitch = 0.6, camDist = 7.6;
+  input.camSplit = true; input.consumeLook();
   const vel = new THREE.Vector3();
   // clip timing measured from the Rodin animations
   if (!createField.pickT) {
@@ -189,7 +190,7 @@ export function createField(ctx) {
 
   ui.hud('field');
   ui.objective('Find your pencil! It’s hiding somewhere in the long grass.');
-  ui.hint(isTouch ? 'Drag to walk · Tap to pluck grass · Hold still to keep plucking' : 'WASD / arrows to walk · Click or Space to pluck · Q/E turn camera', 7);
+  ui.hint(isTouch ? 'Left side: drag to walk · Right side: drag to look around · Tap to pluck · Hold to keep plucking' : 'WASD to walk · Click or Space to pluck · Drag the mouse to look around · Scroll to zoom', 7);
   audio.loop('meadow', 0.3);
   audio.loop('music', 0.18, 1, true);
   camera.position.set(player.position.x, 7, player.position.z - 8);
@@ -263,8 +264,14 @@ export function createField(ctx) {
     if (state !== 'play') return updateFound(dt);
 
     // ---- movement ----
-    if (input.keys.has('KeyQ')) camYaw += 1.6 * dt;
-    if (input.keys.has('KeyE')) camYaw -= 1.6 * dt;
+    if (input.keys.has('KeyQ')) camYaw += 1.8 * dt;
+    if (input.keys.has('KeyE')) camYaw -= 1.8 * dt;
+    // drag to orbit (mouse drag / right-half touch drag), wheel to zoom
+    const lk = input.consumeLook();
+    const sens = isTouch ? 0.0085 : 0.006;
+    camYaw -= lk.x * sens;
+    camPitch = clamp(camPitch + lk.y * sens * 0.8, 0.18, 1.25);
+    camDist = clamp(camDist + lk.z * 0.6, 3.6, 13);
     const ax = input.axis();
     const fwd = new THREE.Vector3(Math.sin(camYaw), 0, Math.cos(camYaw));
     const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
@@ -346,8 +353,7 @@ export function createField(ctx) {
     }
 
     // ---- camera ----
-    if (isTouch) camYaw = damp(camYaw, 0, 0.5, dt);
-    const dist = 6.2, h = 4.3;
+    const dist = Math.cos(camPitch) * camDist, h = 0.9 + Math.sin(camPitch) * camDist;
     camPos.set(p.x - Math.sin(camYaw) * dist, h, p.z - Math.cos(camYaw) * dist);
     camera.position.x = damp(camera.position.x, camPos.x, 5, dt);
     camera.position.y = damp(camera.position.y, camPos.y, 5, dt);
@@ -416,7 +422,7 @@ export function createField(ctx) {
       persist();
       player.removeFromParent(); pencil.removeFromParent(); coins.forEach((c) => c.m.removeFromParent()); flyMesh.removeFromParent(); bits.mesh.removeFromParent();
       audio.stopLoop('engine'); audio.stopLoop('music');
-      ui.closeShop(); ui.detector(false);
+      ui.closeShop(); ui.detector(false); input.camSplit = false;
     },
   };
 }
