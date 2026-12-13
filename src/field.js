@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { getModel, vertexColorGeometry, Rig } from './models.js';
+import { getModel, vertexColorGeometry, Char, findClipTime } from './models.js';
+import { sitDown } from './classroom.js';
 import { camera, input, audio, placeSun, clamp, damp, dampAngle, lerp, sstep, isTouch, save, writeSave } from './core.js';
 import { GRASS_AREA, SHOP_POS, SELL_POS, GATE, collide } from './outdoor.js';
 import { Bits } from './fx.js';
@@ -91,36 +92,73 @@ export class GrassField {
 
 /* ================= upgrades ================= */
 export const UPGRADES = [
-  { id: 'gloves', name: 'Garden Gloves', desc: 'Grab bigger clumps of grass', price: 15, icon: '🧤' },
-  { id: 'bag1', name: 'Big Backpack', desc: 'Carry 60 grass', price: 30, icon: '🎒' },
-  { id: 'shoes', name: 'Speedy Sneakers', desc: 'Run 45% faster', price: 45, icon: '👟' },
-  { id: 'rake', name: 'Garden Rake', desc: 'Rake up huge patches at once', price: 90, icon: '🪏' },
-  { id: 'detector', name: 'Metal Detector', desc: 'Beeps faster near your pencil', price: 140, icon: '📡' },
-  { id: 'bag2', name: 'Huge Sack', desc: 'Carry 200 grass', price: 180, icon: '🧺', req: 'bag1' },
-  { id: 'fert', name: 'Premium Grass Deal', desc: 'Sell every grass for 2× coins', price: 260, icon: '💎' },
-  { id: 'mower', name: 'Lawn Mower', desc: 'Mow grass just by walking', price: 450, icon: '🚜' },
-  { id: 'bag3', name: 'Wheelbarrow', desc: 'Carry 600 grass', price: 600, icon: '🛒', req: 'bag2' },
+  { id: 'gloves', name: 'Garden Gloves', desc: 'Grab bigger clumps of grass', price: 15, icon: '🧤', img: 'gloves' },
+  { id: 'bag1', name: 'Big Backpack', desc: 'Carry 60 grass', price: 30, icon: '🎒', img: 'backpack' },
+  { id: 'shoes', name: 'Speedy Sneakers', desc: 'Run 45% faster', price: 45, icon: '👟', img: 'sneakers' },
+  { id: 'rake', name: 'Garden Rake', desc: 'Rake up huge patches at once', price: 90, icon: '🪏', img: 'rake' },
+  { id: 'detector', name: 'Metal Detector', desc: 'Beeps faster near your pencil', price: 140, icon: '📡', img: 'detector' },
+  { id: 'bag2', name: 'Huge Sack', desc: 'Carry 200 grass', price: 180, icon: '🧺', req: 'bag1', img: 'sack' },
+  { id: 'fert', name: 'Premium Grass Deal', desc: 'Sell every grass for 2× coins', price: 260, icon: '💎', img: 'deal' },
+  { id: 'mower', name: 'Lawn Mower', desc: 'Mow grass just by walking', price: 450, icon: '🚜', img: 'mower' },
+  { id: 'bag3', name: 'Wheelbarrow', desc: 'Carry 600 grass', price: 600, icon: '🛒', req: 'bag2', img: 'wheelbarrow' },
 ];
 export const capacity = () => (save.owned.bag3 ? 600 : save.owned.bag2 ? 200 : save.owned.bag1 ? 60 : 20);
 
 /* ================= field gameplay ================= */
 export function createField(ctx) {
   const { outdoor, grass } = ctx;
-  const rig = new Rig('student');
+  const rig = new Char('student');
   const player = rig.root;
   outdoor.add(player);
   player.position.set(GATE.x, 0, GATE.z + 3);
   let yaw = 0, speed = 0, camYaw = 0;
   const vel = new THREE.Vector3();
+  // clip timing measured from the Rodin animations
+  if (!createField.pickT) {
+    createField.pickT = findClipTime(rig, 'pick', (ch) => -ch.worldOf('Head').y, 80);
+    createField.walkNat = 1.845 * rig.s / rig.duration('walk');
+  }
+  const pickT = createField.pickT, walkNat = createField.walkNat;
+  rig.play('idle', { fade: 0 });
 
-  // gear
-  const sack = getModel('M_sack'); rig.p.torso.add(sack); sack.position.set(0, 0.3, -0.2); sack.rotation.x = 0.15;
-  const rake = getModel('M_rake'); rig.p.handR.add(rake); rake.position.set(0, -0.04, 0.02); rake.rotation.set(0.75, 0, 0);
-  const det = getModel('M_detector'); rig.p.handL.add(det); det.position.set(0, -0.03, 0.02); det.rotation.set(0.9, 0, 0);
-  const mower = getModel('M_mower'); player.add(mower); mower.position.set(0, 0, 0.95);
+  // ---- gear (Hyper3D models) mounted on the rig in its bind pose, then carried by the animation ----
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const Q = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+  const spine = rig.bindPos('Spine2');
+  const backpack = rig.attach(getModel('M_backpack'), 'Spine2', V(0, spine.y - 0.3, spine.z - 0.17), Q(0, Math.PI, 0));
+  const sack = rig.attach(getModel('M_sack'), 'Spine2', V(0, spine.y - 0.38, spine.z - 0.24), Q(0.12, 0, 0));
+  const handR = rig.bindPos('RightHand'), handL = rig.bindPos('LeftHand');
+  // a held tool: tool origin is its foot; `grip` = fraction up the shaft where the hand holds it
+  const holdTool = (name, bone, hand, tilt, side, grip, h) => {
+    const q = Q(-tilt, 0, side);
+    const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    return rig.attach(getModel(name), bone, hand.clone().addScaledVector(axis, -grip * h), q);
+  };
+  const rake = holdTool('M_rake', 'RightHand', handR, 0.55, -0.08, 0.6, 1.45);
+  const det = holdTool('M_detector', 'LeftHand', handL, 0.7, 0.08, 0.86, 1.05);
+  const mower = getModel('M_mower'); player.add(mower);
+  const barrow = getModel('M_wheelbarrow'); player.add(barrow); barrow.position.set(0, 0, 0.95);
+  const mowerSeat = (() => {
+    mower.updateMatrixWorld(true);
+    for (const z of [-0.2, -0.3, -0.1, -0.4, 0]) {
+      const hit = new THREE.Raycaster(V(0, 4, z), V(0, -1, 0)).intersectObject(mower, true)[0];
+      if (hit && hit.point.y > 0.3) return { y: hit.point.y, z };
+    }
+    return { y: 0.55, z: -0.25 };
+  })();
   const pencil = getModel('M_pencil'); outdoor.add(pencil); pencil.visible = false;
   const pencilPos = new THREE.Vector3(save.pencil.x, 0.02, save.pencil.z);
   pencil.position.copy(pencilPos); pencil.rotation.set(Math.PI / 2, 0, 0.7);
+  // coins that pop out of the sell cart
+  const coins = [];
+  for (let i = 0; i < 10; i++) { const c = getModel('M_coin'); c.visible = false; outdoor.add(c); coins.push({ m: c, t: 9, v: new THREE.Vector3() }); }
+  const popCoins = () => {
+    for (const c of coins) {
+      c.t = 0; c.m.visible = true;
+      c.m.position.set(SELL_POS.x + (Math.random() - 0.5), 1.6, SELL_POS.z - 0.6);
+      c.v.set((Math.random() - 0.5) * 3, 3.5 + Math.random() * 2.5, -1 - Math.random() * 2);
+    }
+  };
 
   const bits = new Bits(outdoor, 320);
   // flying tufts into the sack
@@ -133,15 +171,20 @@ export function createField(ctx) {
   let state = 'play', foundT = 0, playT = save.playTime || 0, plucked = 0;
   const camPos = new THREE.Vector3(), look = new THREE.Vector3();
 
+  let container = sack;
   function refreshGear() {
-    rake.visible = !!save.owned.rake && !save.owned.mower;
-    det.visible = !!save.owned.detector && !save.owned.mower;
-    mower.visible = !!save.owned.mower;
-    const gl = !!save.owned.gloves;
-    rig.model.traverse((o) => { if (o.isMesh && /handMesh/.test(o.name)) { if (!o.userData.m0) o.userData.m0 = o.material; o.material = gl ? gloveMat : o.userData.m0; } });
+    const mow = !!save.owned.mower;
+    rake.visible = !!save.owned.rake && !mow;
+    det.visible = !!save.owned.detector && !mow;
+    mower.visible = mow;
+    barrow.visible = !!save.owned.bag3 && !mow;
+    sack.visible = !!save.owned.bag2 && !save.owned.bag3;
+    backpack.visible = !save.owned.bag2 && !save.owned.bag3;
+    container = barrow.visible ? barrow : sack.visible ? sack : backpack;
+    if (mow) { sitDown(rig, 'fidget', mowerSeat.y); rig.model.position.z = mowerSeat.z; rig.play('fidget', { fade: 0.2, speed: 0.4 }); }
+    else { rig.model.position.set(0, 0, 0); }
     ui.setBag(bag, capacity()); ui.setCoins(save.coins); ui.detector(!!save.owned.detector);
   }
-  const gloveMat = new THREE.MeshStandardMaterial({ color: '#3fa34d', roughness: 0.8, flatShading: true });
   refreshGear();
 
   ui.hud('field');
@@ -184,6 +227,7 @@ export function createField(ctx) {
     if (state !== 'play') return;
     state = 'found'; foundT = 0;
     pencil.visible = true;
+    grass.pluck(pencilPos.x, pencilPos.z, 2.6, 9999); // the grass parts around the find so the celebration is visible
     audio.play('found', { vol: 1 });
     setTimeout(() => audio.play('yay', { vol: 1.1 }), 450);
     ui.subtitle('“I FOUND IT! I got my pencil back!”', 3);
@@ -195,7 +239,13 @@ export function createField(ctx) {
     grass.uTime.value += dt;
     playT += dt;
     // flying tufts -> sack
-    const sackW = sack.getWorldPosition(new THREE.Vector3());
+    const sackW = container.getWorldPosition(new THREE.Vector3()); sackW.y += 0.3;
+    for (const c of coins) {
+      if (c.t > 2) { c.m.visible = false; continue; }
+      c.t += dt; c.v.y -= 9.81 * dt; c.m.position.addScaledVector(c.v, dt);
+      if (c.m.position.y < 0.1) { c.m.position.y = 0.1; c.v.set(c.v.x * 0.5, Math.abs(c.v.y) * 0.35, c.v.z * 0.5); }
+      c.m.rotation.y += dt * 12; c.m.scale.setScalar(Math.min(1, (2 - c.t) * 3));
+    }
     let fi = 0;
     for (let i = flying.length - 1; i >= 0; i--) {
       const f = flying[i]; f.t += dt * 2.6;
@@ -239,7 +289,8 @@ export function createField(ctx) {
     if ((taps.length || input.action) && cooldown <= 0) {
       const f = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
       doPluck(p.x + f.x * R.reach, p.z + f.z * R.reach, R.r);
-      cooldown = R.cd; pluckAnim = 0.34;
+      cooldown = R.cd;
+      if (!save.owned.mower && pluckAnim < 0.12) { rig.play('pick', { fade: 0.12, at: Math.max(0, pickT - 0.55), speed: 2.0, restart: true, loop: false }); pluckAnim = 0.58; }
     }
     if (save.owned.mower && speed > 0.6) {
       mowTimer -= dt;
@@ -247,30 +298,21 @@ export function createField(ctx) {
       audio.loop('engine', 0.12, 2.1);
     } else if (save.owned.mower) audio.loop('engine', 0.06, 1.6);
 
-    // ---- animation ----
-    if (speed > 0.15) rig.walk(dt, speed, save.owned.shoes ? 0.6 : 0); else { rig.idle(playT, 1); rig.model.position.y = damp(rig.model.position.y, 0, 10, dt); }
+    // ---- animation (Rodin clips) ----
     if (save.owned.mower) {
-      rig.r('armL', -0.95, 0, 0.12); rig.r('armR', -0.95, 0, -0.12); rig.r('forearmL', -0.5); rig.r('forearmR', -0.5);
-      mower.position.y = Math.abs(Math.sin(playT * 30)) * 0.01 * Math.min(1, speed);
-    } else if (save.owned.detector && det.visible) {
-      rig.r('armL', -0.55 + Math.sin(playT * 3) * 0.08, Math.sin(playT * 2) * 0.35, 0.1); rig.r('forearmL', -0.3);
-    }
-    if (pluckAnim > 0) {
+      rig.play('fidget', { speed: 0.4 + Math.min(1, speed) * 0.5 });
+      mower.position.y = Math.abs(Math.sin(playT * 30)) * 0.012 * Math.min(1, speed);
+      rig.model.position.y = rig.sitY + mower.position.y;
+    } else if (pluckAnim > 0) {
       pluckAnim -= dt;
-      const k = 1 - pluckAnim / 0.34; const s = Math.sin(k * Math.PI);
-      if (!save.owned.mower) {
-        rig.r('torso', 0.75 * s, 0, 0);
-        if (save.owned.rake) { rig.r('armR', -1.2 * s - 0.3, 0, -0.1); rig.r('forearmR', -0.3 + 0.3 * s); }
-        else {
-          rig.r('armR', -1.5 * s, 0, -0.1); rig.r('forearmR', -0.3 * s);
-          if (!det.visible) { rig.r('armL', -1.5 * s, 0, 0.1); rig.r('forearmL', -0.3 * s); }
-        }
-        rig.r('thighL', -0.6 * s); rig.r('thighR', -0.6 * s); rig.r('shinL', 0.9 * s); rig.r('shinR', 0.9 * s);
-        rig.model.position.y = -0.17 * s;
-      }
-    }
+    } else if (speed > 2.3) rig.play('run', { fade: 0.2, speed: clamp(speed / (2.9 * rig.s * 1.5), 0.7, 1.5) });
+    else if (speed > 0.15) rig.play('walk', { fade: 0.2, speed: clamp(speed / walkNat, 0.5, 1.7) });
+    else rig.play('idle', { fade: 0.3 });
+    rig.headPitch = det.visible && !save.owned.mower ? 0.15 : 0;
+    rig.update(dt);
+    if (barrow.visible) barrow.rotation.x = -0.12 - Math.abs(Math.sin(playT * 9)) * 0.02 * Math.min(1, speed);
     const fill = bag / capacity();
-    sack.scale.setScalar(0.7 + fill * 0.9);
+    sack.scale.setScalar(0.75 + fill * 0.6); backpack.scale.setScalar(0.9 + fill * 0.25);
 
     // ---- sell / shop zones ----
     const sellPt = new THREE.Vector3(SELL_POS.x, 0, SELL_POS.z - 1.8), shopPt = new THREE.Vector3(SHOP_POS.x, 0, SHOP_POS.z - 1.8);
@@ -284,6 +326,7 @@ export function createField(ctx) {
         ui.coinBurst(earned); ui.setCoins(save.coins); ui.setBag(0, capacity());
         ui.toast(`Sold for ${earned} coins!`);
         bits.burst(new THREE.Vector3(SELL_POS.x, 1.6, SELL_POS.z - 0.6), 20, { color: '#ffcc33', speed: 2, up: 4, size: 0.06, life: 1.2 });
+        popCoins();
         persist();
       } else ui.toast('Pluck some grass first, then sell it here!');
     } else if (dSell > 3.2) sellLock = false;
@@ -337,18 +380,18 @@ export function createField(ctx) {
     // player cheers, facing pencil
     const p = player.position;
     const d = new THREE.Vector3().subVectors(pencilPos, p); d.y = 0;
-    if (d.length() > 1.2) { p.addScaledVector(d.normalize(), Math.min(2.5 * dt, d.length() - 1.2)); rig.walk(dt, 2.5); }
-    else {
-      const j = Math.abs(Math.sin(foundT * 7));
-      rig.r('armL', -2.9, 0, 0.3 + j * 0.2); rig.r('armR', -2.9, 0, -0.3 - j * 0.2); rig.r('forearmL', -0.2); rig.r('forearmR', -0.2);
-      rig.r('thighL', -0.2 * j); rig.r('thighR', -0.2 * j); rig.r('shinL', 0.4 * j); rig.r('shinR', 0.4 * j); rig.r('torso', -0.1);
-      rig.model.position.y = j * 0.22 * sstep(0.6, 1, foundT);
-    }
+    if (save.owned.mower && foundT < 0.05) { mower.visible = false; rig.model.position.set(0, 0, 0); }
+    const dl = d.length();
+    if (dl > 1.2) { p.addScaledVector(d.normalize(), Math.min(2.5 * dt, dl - 1.2)); rig.play('walk', { fade: 0.2, speed: 2.5 / walkNat }); }
+    else rig.play('jump', { fade: 0.25 });
+    rig.headPitch = 0;
+    rig.update(dt);
     player.rotation.y = dampAngle(player.rotation.y, Math.atan2(pencilPos.x - p.x, pencilPos.z - p.z), 8, dt);
     const a = foundT * 0.5 + 0.5;
-    orbit.set(pencilPos.x + Math.sin(a) * 2.4, 1.55, pencilPos.z - Math.cos(a) * 2.4);
+    const mid = new THREE.Vector3().lerpVectors(pencilPos, p, 0.4);
+    orbit.set(mid.x + Math.sin(a) * 3.4, 1.75, mid.z - Math.cos(a) * 3.4);
     camera.position.lerp(orbit, 1 - Math.exp(-3 * dt));
-    look.lerp(new THREE.Vector3(pencilPos.x, 1.15, pencilPos.z), 1 - Math.exp(-5 * dt));
+    look.lerp(new THREE.Vector3(mid.x, 1.0, mid.z), 1 - Math.exp(-5 * dt));
     camera.lookAt(look);
     if (foundT > 4.2 && state === 'found') {
       state = 'end';
@@ -367,10 +410,11 @@ export function createField(ctx) {
   return {
     update,
     get state() { return state; },
+    get debug() { return { p: player.position.toArray().map((v) => +v.toFixed(2)), pencil: pencilPos.toArray().map((v) => +v.toFixed(2)), state, foundT: +foundT.toFixed(2) }; },
     persist,
     dispose() {
       persist();
-      player.removeFromParent(); pencil.removeFromParent(); flyMesh.removeFromParent(); bits.mesh.removeFromParent();
+      player.removeFromParent(); pencil.removeFromParent(); coins.forEach((c) => c.m.removeFromParent()); flyMesh.removeFromParent(); bits.mesh.removeFromParent();
       audio.stopLoop('engine'); audio.stopLoop('music');
       ui.closeShop(); ui.detector(false);
     },

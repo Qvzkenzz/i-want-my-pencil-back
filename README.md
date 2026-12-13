@@ -4,7 +4,11 @@ A stylised low-poly 3D browser game. You get so stressed in a maths test that yo
 
 Drive to the field, pluck grass to find your pencil, sell the grass and buy better gear to find it faster.
 
-- **Models**: built in Higgsfield 3D Jutsu (exported as `public/models/world.glb`)
+- **Models** (`public/models/v2/`, meshopt-compressed GLBs):
+  - Generated with **Hyper3D Rodin**: student, teacher and two classmates (rigged + animated by Rodin: idle, walk, run, sitting, throw, pick-up, joyful jump, sad idle, pointing, wrist-tap), pencil, desk, chair, school, fence, and every Garden Shop item (gloves, backpack, sneakers, rake, metal detector, huge sack, premium grass deal, ride-on mower, wheelbarrow, coin).
+  - Made by the game's owner: the car, the shop stall + sell cart (painted per region for the game), and the nature pack (trees, pines, dead tree, bushes, flowers, grass tufts, rocks, stumps, logs, hay, mushrooms, pond, scarecrow, signpost, bird, butterfly, moon).
+  - `public/models/world.glb` (Higgsfield 3D Jutsu): classroom shell and the instanced field grass blade.
+- **Shop icons**: rendered from the generated 3D items (`public/icons/`)
 - **Voices, sound effects & music**: ElevenLabs (`public/audio`)
 - **Engine**: three.js + Vite, runs in any modern browser on desktop, iPad and phones
 

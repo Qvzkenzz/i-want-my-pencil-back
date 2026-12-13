@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { camera, audio, placeSun, hemi, sun, scene, setSpace, clamp, lerp, sstep, smooth, easeOutCubic, easeInOut, sunDir } from './core.js';
 import { PLAYER_SEAT, TARGET_PANE_CENTER, animateMates } from './classroom.js';
+import { findClipTime } from './models.js';
 import { Shards, Bits, Trail, makePane } from './fx.js';
 import { MOON_POS, MOON_R, SCHOOL_WINDOW, GRASS_AREA } from './outdoor.js';
 import { ui } from './ui.js';
@@ -44,10 +45,16 @@ export function createIntro(ctx) {
   enterClass();
   placeSun(new THREE.Vector3(1, 0, 0), 9, classSun);
   audio.loop('classroom', 0.55);
-  // pencil starts in right hand
-  c.handR = P.p.handR;
-  P.p.handR.add(pencil);
-  pencil.position.set(0, -0.05, 0.02); pencil.rotation.set(0.3, 0, 0.2);
+  // the pencil is already gripped in the right hand (classroom.js). Find the release frame of the
+  // Rodin throw clip: the moment the hand moves fastest forward (+Z of the character).
+  if (!P.releaseT) {
+    let prev = null;
+    P.releaseT = findClipTime(P, 'throw', (ch) => {
+      const h = ch.worldOf('RightHand').clone(); const v = prev ? h.z - prev.z : 0; prev = h; return v;
+    }, 90);
+    P.model.position.y = P.sitY; P.play('fidget', { fade: 0, speed: 0.55 });
+  }
+  let throwStart = -1;
   ui.letterbox(true);
   ui.caption('Period 3 · Maths Test', 3.2);
 
@@ -64,67 +71,40 @@ export function createIntro(ctx) {
 
   /* ---------- PART A: classroom ---------- */
   function partA(dt) {
-    animateMates(c, t, impactT > 0 ? TARGET_PANE_CENTER : (t > 7.05 ? P.root.position : null), impactT > 0 ? sstep(impactT, impactT + 0.25, t) : sstep(7.05, 7.4, t) * 0.8);
-    // teacher writing on board until the slam
-    if (t < 7.2) {
-      T.root.rotation.y = 0;
-      T.r('armR', -2.2 + Math.sin(t * 3) * 0.12, 0.2 + Math.sin(t * 5) * 0.15, -0.2); T.r('forearmR', -0.5);
-      T.r('armL', 0.05, 0, 0.1); T.r('head', -0.15, 0, 0);
-    } else {
-      const k = sstep(7.2, 7.8, t);
-      T.r('armR', lerp(-2.2, 0.05, k), 0, -0.1); T.r('forearmR', lerp(-0.5, -0.2, k));
-      T.root.rotation.y = lerp(0, Math.PI * 0.85, k);
-      T.r('head', -0.05, lerp(0, 0.3, k), 0);
+    animateMates(c, dt, t, impactT > 0 ? TARGET_PANE_CENTER : (t > 7.05 ? P.root.position : null), impactT > 0 ? sstep(impactT, impactT + 0.25, t) : sstep(7.05, 7.4, t) * 0.8);
+    // teacher at the board until the slam, then turns round
+    if (t < 7.2) { T.root.rotation.y = 0; }
+    else {
+      once('tturn', () => T.play('idle', { fade: 0.5 }));
+      T.root.rotation.y = lerp(0, Math.PI * 0.85, sstep(7.2, 7.8, t));
     }
+    T.headYaw = t > 7.2 ? 0.3 * sstep(7.2, 7.8, t) : 0;
+    T.update(dt);
 
-    // student behaviour
+    // student: Rodin "sitting and jiggling legs" clip, getting more agitated
     if (t < 7.3) {
-      P.sit(0.47);
       const nerv = sstep(2.5, 4, t);
-      P.r('forearmR', -0.95 + Math.sin(t * 38) * 0.09 * nerv, 0, 0);
-      P.r('thighL', -1.52 + Math.abs(Math.sin(t * 15)) * 0.06 * nerv, 0, 0.04);
-      P.r('head', 0.28 + Math.sin(t * 9) * 0.04 * nerv, Math.sin(t * 2.2) * 0.3 * nerv, Math.sin(t * 4) * 0.05 * nerv);
-      // left fist raise + slam
-      if (t > 6.55) {
-        const up = sstep(6.55, 6.9, t), down = sstep(6.92, 7.04, t);
-        P.r('armL', down > 0 ? lerp(-2.3, -0.9, down) : lerp(-0.75, -2.3, up), 0, 0.15);
-        P.r('forearmL', lerp(-0.95, -1.6, up) + down * 1.0);
-        P.r('torso', 0.1 - up * 0.12 + down * 0.3);
-      }
+      if (P.cur) P.cur.timeScale = 0.55 + nerv * 1.1 + sstep(6.4, 7.0, t) * 0.8;
+      P.headYaw = Math.sin(t * 2.2) * 0.35 * nerv;
+      P.headPitch = 0.25 - 0.25 * sstep(6.3, 6.8, t);
       if (t > 3.9) once('argh', () => { audio.play('argh', { vol: 1 }); ui.subtitle('“Ugh… ARGHHH! I can’t DO this!”', 3.6); });
       if (t > 7.04) once('slam', () => { audio.play('slam', { vol: 1 }); shake = 0.05; c.paper.position.y += 0.03; });
-    } else if (t < 8.4) {
-      // stand up + turn to window
+    } else if (throwStart < 0) {
+      // stand up (crossfade to idle, rise off the seat) and turn to the window
+      once('stand', () => P.play('idle', { fade: 0.45 }));
+      P.headYaw = 0; P.headPitch = 0;
       const k = sstep(7.3, 7.8, t);
-      const sitY = 0.47 - 0.64;
-      P.model.position.y = lerp(sitY, 0, k);
-      P.r('thighL', lerp(-1.52, 0, k)); P.r('thighR', lerp(-1.52, 0, k));
-      P.r('shinL', lerp(1.5, 0, k)); P.r('shinR', lerp(1.5, 0, k));
-      P.r('torso', lerp(0.4, 0.05, k)); P.r('armL', lerp(-0.9, 0.05, k), 0, 0.1); P.r('forearmL', lerp(-0.6, -0.2, k));
-      P.r('armR', lerp(-0.75, 0.1, k), 0, -0.1); P.r('forearmR', lerp(-0.95, -0.3, k));
-      P.r('head', lerp(0.28, 0, k));
-      // chair slides back with friction (v0 = 1.4 m/s, mu*g = 4 m/s^2)
+      P.model.position.y = lerp(P.sitY, 0, k);
       const tc = clamp(t - 7.35, 0, 0.35);
       c.playerChair.position.z = PLAYER_SEAT.z - 0.06 - (1.4 * tc - 0.5 * 4 * tc * tc);
       c.playerChair.rotation.y = -tc * 0.4;
       P.root.position.z = PLAYER_SEAT.z - 0.12 * k;
-      const r = sstep(7.85, 8.35, t);
-      P.root.rotation.y = r * Math.PI / 2;
-      if (t > 7.85) { P.r('thighL', -Math.sin(r * Math.PI) * 0.3); P.r('thighR', Math.sin(r * Math.PI) * 0.3); }
+      P.root.rotation.y = sstep(7.85, 8.35, t) * Math.PI / 2;
+      if (t >= 8.35) { throwStart = t; P.play('throw', { fade: 0.15, loop: false }); }
     } else {
-      // wind-up and throw (overhand). armR x goes 0 -> 2.5 (back over shoulder) -> 5.0 (forward follow-through)
-      const wind = sstep(8.4, 9.25, t), whip = clamp((t - 9.25) / 0.22, 0, 1);
-      const w2 = whip * whip * (3 - 2 * whip);
-      const ax = lerp(lerp(0.1, 2.55, wind), 5.0, w2);
-      P.r('armR', ax, 0, lerp(-0.1, -0.35, wind) * (1 - w2));
-      P.r('forearmR', lerp(lerp(-0.3, -1.5, wind), -0.1, w2));
-      P.r('armL', lerp(0.05, -1.2, wind) + w2 * 1.0, 0, lerp(0.1, 0.4, wind));
-      P.r('torso', lerp(0.05, -0.12, wind) + w2 * 0.42, lerp(0, -0.55, wind) + w2 * 1.0, 0);
-      P.r('head', 0, lerp(0, 0.45, wind) - w2 * 0.8, 0);
-      P.r('thighL', lerp(0, -0.35, wind) * (1 - w2) - w2 * 0.25); P.r('thighR', lerp(0, 0.25, wind) + w2 * 0.2);
-      P.r('shinR', 0.2 * wind);
-      if (!pencilFree && ax >= 4.05) release();
+      if (!pencilFree && P.cur && P.cur.time >= P.releaseT) release();
     }
+    P.update(dt);
 
     if (pencilFree) stepPencil(dt);
 
@@ -143,7 +123,7 @@ export function createIntro(ctx) {
       setCam(lerp(1.05, 1.25, k), lerp(1.35, 1.55, k), lerp(0.75, 0.6, k), 2.7, lerp(0.95, 1.3, k), -0.85);
     } else if (!pencilFree) {
       const k = (t - 8.4) / 1.1;
-      setCam(lerp(1.35, 1.6, k), lerp(1.75, 1.8, k), lerp(-2.15, -2.05, k), 4.5, 1.45, 0.15);
+      setCam(lerp(1.35, 1.6, Math.min(k, 1)), lerp(1.75, 1.8, Math.min(k, 1)), lerp(-2.15, -2.05, Math.min(k, 1)), 4.5, 1.35, 0.15);
     } else {
       // impact camera: inside, along the wall looking at the pane; pencil approaching
       const p = pencil.position;
@@ -157,7 +137,7 @@ export function createIntro(ctx) {
     pencilFree = true;
     const wp = pencil.getWorldPosition(new THREE.Vector3());
     const wq = pencil.getWorldQuaternion(new THREE.Quaternion());
-    c.group.add(pencil); pencil.position.copy(wp); pencil.quaternion.copy(wq);
+    c.group.add(pencil); pencil.position.copy(wp); pencil.quaternion.copy(wq); pencil.scale.setScalar(1);
     // ballistic solution to the target pane centre in 0.2s
     const Tf = 0.2;
     pv.copy(TARGET_PANE_CENTER).add(new THREE.Vector3(0.1, 0, 0)).sub(wp).divideScalar(Tf);
@@ -331,53 +311,60 @@ export function createIntro(ctx) {
     placeSun(new THREE.Vector3(1, 0, 0), 9, classSun);
     audio.stopLoop('meadow', 0.3);
     audio.loop('classroom', 0.25);
-    T.root.position.set(-0.4, 0, 3.35); T.root.rotation.y = Math.PI * 0.85;
+    T.root.position.set(-0.4, 0, 3.35); T.root.rotation.y = Math.PI * 0.85; T.play('idle', { fade: 0 });
+    P.model.position.y = 0; P.root.rotation.y = Math.PI / 2; P.headYaw = 0; P.headPitch = 0;
+    if (!T.walkSpeed) T.walkSpeed = 1.845 * T.s / T.duration('walk');
   }
   function partB(dt) {
     bt += dt;
     const tgt = P.root.position;
-    animateMates(c, bt, tgt, 1);
-    // teacher walks to the student
+    animateMates(c, dt, bt, tgt, 1);
+    // teacher walks over (Rodin walk clip, playback rate matched to ground speed) and points out of the window
     const from = new THREE.Vector3(-0.4, 0, 3.35), to = new THREE.Vector3(1.55, 0, 1.25);
     const wk = clamp((bt - 1.2) / 2.0, 0, 1);
     if (bt > 1.2 && bt < 3.2) {
+      const prevP = T.root.position.clone();
       T.root.position.lerpVectors(from, to, smooth(wk));
+      const v = prevP.distanceTo(T.root.position) / Math.max(dt, 1e-4);
       const dir = tmp.subVectors(to, from);
       T.root.rotation.y = Math.atan2(dir.x, dir.z);
-      T.walk(dt, 1.4 * Math.sin(wk * Math.PI) + 0.3);
-    } else if (bt >= 3.2) {
-      T.model.position.y = 0;
+      T.play('walk', { fade: 0.25, speed: clamp(v / T.walkSpeed, 0.4, 1.6) });
+    } else if (bt >= 3.2 && bt < 5.6) {
+      // face between the student and the window, point at the window
       const d = tmp.subVectors(tgt, T.root.position);
-      T.root.rotation.y = THREE.MathUtils.lerp(T.root.rotation.y, Math.atan2(d.x, d.z), 1 - Math.exp(-6 * dt));
-      T.r('thighL'); T.r('thighR'); T.r('shinL'); T.r('shinR');
-      const pt = sstep(3.3, 3.6, bt);
-      // point out of the window (to the right of the teacher)
-      T.r('armR', -1.55 * pt, -0.9 * pt, -0.1); T.r('forearmR', -0.1);
-      T.r('armL', 0.05, 0, 0.12 + pt * 0.15); T.r('forearmL', -1.6 * pt);
-      T.r('torso', 0.02, 0.15 * pt, 0); T.r('head', -0.1, -0.2 + Math.sin(bt * 10) * 0.02 * pt, 0);
-    } else {
-      T.idle(bt);
-    }
-    once('tvoice', () => { if (bt > 3.0) { } });
+      const want = Math.atan2(d.x, d.z) + 0.55;
+      T.root.rotation.y = THREE.MathUtils.lerp(T.root.rotation.y, want, 1 - Math.exp(-6 * dt));
+      T.play('point', { fade: 0.3, at: 0.6 });
+      T.headYaw = -0.35;
+    } else if (bt >= 5.6) {
+      const d = tmp.subVectors(tgt, T.root.position);
+      T.root.rotation.y = THREE.MathUtils.lerp(T.root.rotation.y, Math.atan2(d.x, d.z), 1 - Math.exp(-5 * dt));
+      T.play('tap', { fade: 0.35 });
+      T.headYaw = 0;
+    } else T.play('idle', { fade: 0.3 });
+    T.update(dt);
     if (bt > 3.0) once('teacher', () => { audio.play('teacher', { vol: 1.1 }); ui.subtitle('“You have to go get that… NOW!”', 3.2); });
     if (bt > 6.4) once('ohno', () => { audio.play('ohno', { vol: 1 }); ui.subtitle('“Oh no…”', 2.6); });
-    // student: frozen follow-through then slumps & looks at teacher
+    // student: stunned, turns to the teacher, then slumps (Rodin sad idle)
+    if (bt < 0.05) P.play('idle', { fade: 0 });
     const sl = sstep(4.6, 5.4, bt);
-    P.r('armR', lerp(4.9, 0.1, sl), 0, -0.1); P.r('forearmR', lerp(-0.1, -0.2, sl));
-    P.r('armL', lerp(-0.3, 0.05, sl), 0, 0.1); P.r('forearmL', -0.2);
-    P.r('torso', lerp(0.4, 0.18, sl), lerp(0.9, -0.6, sl), 0);
     const hd = tmp.subVectors(T.root.position, P.root.position);
-    P.r('head', lerp(0, 0.12, sl), lerp(-0.6, Math.atan2(hd.x, hd.z) - P.root.rotation.y + 0.6, sl), 0);
-    P.r('thighL'); P.r('thighR'); P.r('shinL'); P.r('shinR');
+    P.root.rotation.y = lerp(Math.PI / 2, Math.atan2(hd.x, hd.z), sl);
+    if (bt > 6.1) P.play('sad', { fade: 0.6 });
+    P.update(dt);
 
     if (bt < 1.6) setCam(3.9, 1.95, 2.0, 1.2, 1.25, -0.6);
     else if (bt < 6.3) {
       const k = (bt - 1.6) / 4.7;
       const th = T.root.position;
-      setCam(lerp(3.75, 3.6, k), 1.85, lerp(-2.3, -2.0, k), th.x, 1.6, th.z);
+      setCam(lerp(3.85, 3.65, k), lerp(1.7, 1.62, k), lerp(-1.35, -1.1, k), th.x, 1.35, th.z);
     } else {
+      // close on the student's face as he slumps: camera in front of him, a little low, slowly pushing in
       const k = sstep(6.3, 9.2, bt);
-      setCam(lerp(1.7, 2.05, k), lerp(1.45, 1.38, k), lerp(0.2, -0.25, k), 2.7, 1.2, -1.0);
+      const pr = P.root.position, ry = P.root.rotation.y;
+      const fx = Math.sin(ry), fz = Math.cos(ry), sx = Math.cos(ry), sz = -Math.sin(ry);
+      const d = lerp(1.45, 1.15, k), side = 0.35;
+      setCam(pr.x + fx * d + sx * side, lerp(1.0, 0.95, k), pr.z + fz * d + sz * side, pr.x, 1.12, pr.z);
     }
     applyCam();
     if (bt > 9.0) once('fade', () => ui.fade(1, 0.7));

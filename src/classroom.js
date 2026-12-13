@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getModel, bakeStatic, instanceModel, uniqueMaterials, Rig, compactRig } from './models.js';
+import { getModel, bakeStatic, instanceModel, instanceVariants, Char } from './models.js';
 import { textTexture, clamp, lerp, sstep, easeOutCubic, smooth } from './core.js';
 import { makePane } from './fx.js';
 
@@ -52,7 +52,7 @@ export function buildClassroom() {
     const x = 12 + Math.random() * 60, z = (Math.random() - 0.5) * 80, s = 1 + Math.random() * 0.8;
     trees.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6), new THREE.Vector3(s, s, s)));
   }
-  group.add(instanceModel('M_tree', trees));
+  group.add(instanceVariants([['N_tree_green', 2], ['N_tree_orange', 1], ['N_tree_lime', 1], ['N_pine_a', 1]], trees));
   const fence = [];
   for (let z = -30; z < 30; z += 3.1) fence.push(new THREE.Matrix4().compose(new THREE.Vector3(10, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), new THREE.Vector3(1, 1, 1)));
   group.add(instanceModel('M_fence', fence));
@@ -79,6 +79,7 @@ export function buildClassroom() {
   }
   group.add(bakeStatic(deskGroup));
   const playerChair = getModel('M_chair'); playerChair.position.set(PLAYER_SEAT.x, 0, PLAYER_SEAT.z - 0.06); group.add(playerChair);
+  SEAT.y = chairSeatHeight();
 
   // test papers
   const paperTex = paperTexture();
@@ -91,63 +92,67 @@ export function buildClassroom() {
     const p = new THREE.Mesh(paperGeo, plain); p.position.set(x, 0.752, z + 0.42); p.rotation.y = (Math.random() - 0.5) * 0.3; group.add(p);
   }
 
-  // classmates
-  const tops = ['#3d7dd8', '#46a35e', '#f0b429', '#8e5cc7', '#2bb3b1', '#ef7aa1', '#6d6875', '#e07b39', '#1d3557', '#c1121f', '#90be6d'];
-  const hairs = ['#2b1d14', '#e2b65c', '#7a3e1d', '#1a1a1a', '#b5651d', '#3a2a1a', '#d9a066', '#141414', '#5b3a29', '#c97b3a', '#2b1d14'];
-  const skins = ['#f1c29a', '#d9a37c', '#a26e4c', '#f6d2b4', '#7c5136', '#e8b48e'];
+  // classmates: two Hyper3D Rodin kids (rigged + animated by Rodin), alternating, each with its own sitting clip
   const mates = [];
   let k = 0;
   for (const x of SEAT_X) for (const z of SEAT_Z) {
     if (x === PLAYER_SEAT.x && z === PLAYER_SEAT.z) continue;
-    const model = uniqueMaterials(getModel('M_student'));
-    model.traverse((o) => {
-      if (!o.isMesh) return;
-      const n = o.material.name;
-      if (n === 'student_top' || n === 'student_pocket') o.material.color.set(tops[k % tops.length]).offsetHSL(0, 0, n === 'student_pocket' ? -0.08 : 0);
-      if (n === 'student_hair') o.material.color.set(hairs[k % hairs.length]);
-      if (n === 'skin') o.material.color.set(skins[(k * 7) % skins.length]);
-      if (n === 'student_pants') o.material.color.set(['#33508f', '#3b3b40', '#5a4a3a', '#2f4f4f'][k % 4]);
-      if (/eye|brow|mouth|ear|nose|button/.test(o.name)) o.castShadow = false;
-    });
-    const r = new Rig('student', model);
-    const s = 0.93 + ((k * 37) % 10) / 100;
-    model.scale.setScalar(s);
-    r.root.position.set(x, 0, z);
-    r.sit(0.47);
-    r.root.updateMatrixWorld(true);
-    compactRig(r, ['head', 'armR', 'torso']);
-    r.seed = k * 1.7;
-    group.add(r.root); mates.push(r); k++;
+    const m = new Char(k % 2 ? 'mate2' : 'mate1');
+    m.root.position.set(x, 0, z);
+    m.root.rotation.y = (Math.random() - 0.5) * 0.12;
+    const clip = ['sit', 'fidget', 'sit', 'sit'][k % 4];
+    sitDown(m, clip, SEAT.y);
+    m.play(clip, { fade: 0, at: Math.random() * m.duration(clip), speed: 0.85 + Math.random() * 0.3 });
+    m.seed = k * 1.7;
+    group.add(m.root); mates.push(m); k++;
   }
 
   // player + teacher + pencil
-  const player = new Rig('student');
+  const player = new Char('student');
   player.root.position.copy(PLAYER_SEAT);
-  player.sit(0.47);
-  group.add(player.root);
-  const teacher = new Rig('teacher');
-  teacher.root.position.set(-0.4, 0, 3.35);
-  group.add(teacher.root);
   const pencil = getModel('M_pencil');
-  group.add(pencil);
+  // pencil held between the fingers of the right hand, pointing forward (tip -Y -> +Z)
+  const knuckle = player.bindPos('RightHandMiddle1'), wrist = player.bindPos('RightHand');
+  const grip = wrist.clone().lerp(knuckle, 0.75);
+  player.attach(pencil, 'RightHand', grip, new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)));
+  sitDown(player, 'fidget', SEAT.y);
+  player.play('fidget', { fade: 0, speed: 0.55 });
+  group.add(player.root);
+  const teacher = new Char('teacher');
+  teacher.root.position.set(-0.4, 0, 3.35);
+  teacher.play('point', { fade: 0, speed: 0.6 });
+  group.add(teacher.root);
 
   return { group, panes, targetPane, mates, player, teacher, pencil, paper, playerChair };
 }
 
+export const SEAT = { y: 0.47 };
+function chairSeatHeight() {
+  const c = getModel('M_chair'); c.updateMatrixWorld(true);
+  const rc = new THREE.Raycaster(new THREE.Vector3(0, 2, 0.06), new THREE.Vector3(0, -1, 0));
+  const hits = rc.intersectObject(c, true);
+  return hits.length ? hits[0].point.y : 0.45;
+}
+/** lower a character so its pelvis rests on a seat of height y while playing a sitting clip */
+export function sitDown(ch, clip, y) {
+  ch.model.position.y = 0;
+  ch.pose(clip, 0.1);
+  const hips = ch.worldOf('Hips').y - ch.root.position.y;
+  ch.sitY = y - (hips - ch.H * 0.045);
+  ch.model.position.y = ch.sitY;
+}
+
 /* ---- per-frame classroom life ---- */
-export function animateMates(c, t, lookAt = null, lookAmt = 0) {
+export function animateMates(c, dt, t, lookAt = null, lookAmt = 0) {
   const tmp = new THREE.Vector3();
   for (const m of c.mates) {
-    const w = Math.sin(t * 7 + m.seed) * 0.08 + Math.sin(t * 2.3 + m.seed * 3) * 0.05;
-    m.r('forearmR', -0.95 + w, 0, 0); m.r('armR', -0.75 + w * 0.3, 0, -0.12);
-    let hy = Math.sin(t * 0.4 + m.seed) * 0.12, hx = 0.32;
+    let hy = Math.sin(t * 0.4 + m.seed) * 0.25, sy = 0;
     if (lookAt && lookAmt > 0) {
       m.root.getWorldPosition(tmp);
-      const dx = lookAt.x - tmp.x, dz = lookAt.z - tmp.z;
-      const yaw = clamp(Math.atan2(dx, dz), -1.4, 1.4);
-      hy = lerp(hy, yaw, lookAmt); hx = lerp(hx, -0.05, lookAmt);
-      m.p.torso.rotation.y = yaw * 0.35 * lookAmt;
-    } else m.p.torso.rotation.y = 0;
-    m.p.head.rotation.set(hx, hy, 0);
+      const yaw = clamp(Math.atan2(lookAt.x - tmp.x, lookAt.z - tmp.z) - m.root.rotation.y, -1.5, 1.5);
+      hy = lerp(hy, yaw, lookAmt); sy = yaw * 0.4 * lookAmt;
+    }
+    m.headYaw = hy; m.spineYaw = sy;
+    m.update(dt);
   }
 }

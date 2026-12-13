@@ -3,9 +3,9 @@ import '@fontsource/itim';
 import './style.css';
 import * as THREE from 'three';
 import { renderer, scene, camera, sky, stars, audio, input, settings, save, writeSave, resetSave, placeSun, setSpace, hemi, sun, updateInputHold, setJoyVisible, isTouch, damp, sunDir } from './core.js';
-import { loadModels, getModel, Rig } from './models.js';
+import { loadModels, getModel, Char } from './models.js';
 import { buildOutdoor, updateOutdoor, GRASS_AREA, GATE, colliders } from './outdoor.js';
-import { buildClassroom } from './classroom.js';
+import { buildClassroom, sitDown } from './classroom.js';
 import { createIntro } from './intro.js';
 import { createCar, createDrive } from './drive.js';
 import { GrassField, createField, UPGRADES } from './field.js';
@@ -35,7 +35,7 @@ async function boot() {
   grass = new GrassField(outdoor);
   car = createCar();
   outdoor.add(car.root);
-  car.root.position.set(-6, 0, 283); car.root.rotation.y = 0.4; car.driver.root.visible = false;
+  car.root.position.set(-6, 0, 283); car.root.rotation.y = 0.4;
   buildMenuScene();
   // warm up shaders
   renderer.compile(scene, camera);
@@ -46,26 +46,25 @@ async function boot() {
 
 /* ---------------- main menu backdrop: kid sitting on a rock looking over the long grass ---------------- */
 function buildMenuScene() {
-  const rock = getModel('M_rock'); rock.scale.set(1.5, 1.2, 1.5); rock.position.set(5.4, 0, 305.6); rock.rotation.y = 0.6;
+  const rock = getModel('N_rock_moss'); rock.scale.set(1.25, 0.95, 1.25); rock.position.set(5.4, 0, 305.6); rock.rotation.y = 0.6;
   outdoor.add(rock);
   colliders.push({ x: 5.4, z: 305.6, r: 0.95 });
   grass.keepClear(5.4, 305.6, 1.1);
-  const top = new THREE.Box3().setFromObject(rock).max.y;
-  menuRig = new Rig('student');
+  rock.updateMatrixWorld(true);
+  const rc = new THREE.Raycaster(new THREE.Vector3(5.38, 5, 305.5), new THREE.Vector3(0, -1, 0));
+  const hit = rc.intersectObject(rock, true)[0];
+  const top = hit ? hit.point.y : new THREE.Box3().setFromObject(rock).max.y;
+  menuRig = new Char('student');
   menuRig.root.position.set(5.35, 0, 305.45); menuRig.root.rotation.y = 0.35;
-  menuRig.sit(top - 0.04);
+  sitDown(menuRig, 'fidget', top - 0.02);
+  menuRig.play('fidget', { fade: 0, speed: 0.35 });
   outdoor.add(menuRig.root);
-  menuRig.seatH = top - 0.04;
 }
 
-function menuIdle(t) {
-  const r = menuRig;
-  r.sit(r.seatH);
-  r.r('armL', -0.35, 0, 0.25); r.r('forearmL', -0.4); r.r('armR', -0.35, 0, -0.25); r.r('forearmR', -0.4);
-  r.r('thighL', -1.35, 0, 0.12); r.r('thighR', -1.4, 0, -0.1);
-  r.r('shinL', 1.0 + Math.sin(t * 1.3) * 0.25); r.r('shinR', 1.0 + Math.sin(t * 1.3 + 2) * 0.25);
-  r.r('head', -0.12 + Math.sin(t * 0.5) * 0.05, Math.sin(t * 0.3) * 0.25, 0);
-  r.r('torso', 0.05 + Math.sin(t * 1.1) * 0.015);
+function menuIdle(t, dt) {
+  menuRig.headYaw = Math.sin(t * 0.3) * 0.3;
+  menuRig.headPitch = -0.08 + Math.sin(t * 0.5) * 0.05;
+  menuRig.update(dt);
 }
 
 function toMenu() {
@@ -134,7 +133,6 @@ function startDrive() {
   if (cls) cls.group.visible = false;
   outdoor.visible = true; menuRig.root.visible = false;
   setSpace(0); scene.fog.near = 70; scene.fog.far = 520; hemi.intensity = 1.15; sun.intensity = 2.9;
-  car.driver.root.visible = true;
   drive = createDrive({ car });
   ui.fade(0, 0.8);
   setJoyVisible(true);
@@ -147,7 +145,7 @@ function startField() {
   if (cls) cls.group.visible = false;
   outdoor.visible = true; menuRig.root.visible = false;
   setSpace(0); scene.fog.near = 70; scene.fog.far = 520; hemi.intensity = 1.15; sun.intensity = 2.9;
-  car.root.position.set(-6, 0, 283); car.root.rotation.y = 0.4; car.driver.root.visible = false;
+  car.root.position.set(-6, 0, 283); car.root.rotation.y = 0.4;
   field = createField({ outdoor, grass });
   ui.fade(0, 0.8);
   setJoyVisible(true);
@@ -205,7 +203,7 @@ function tick(dt) {
       menuT += dt;
       grass.uTime.value += dt;
       grass.uPlayer.value.set(5.35, 0, 305.45);
-      menuIdle(menuT);
+      menuIdle(menuT, dt);
       camera.position.set(menuCam.x + Math.sin(menuT * 0.13) * 0.5, menuCam.y + Math.sin(menuT * 0.21) * 0.08, menuCam.z + Math.cos(menuT * 0.11) * 0.25);
       camera.lookAt(menuLook);
       placeSun(new THREE.Vector3(6, 0, 310), 20);
@@ -246,7 +244,8 @@ if (location.search.includes('debug')) {
     freeze(v) { frozen = v; },
     advance(sec, step = 1 / 30) { for (let t = 0; t < sec; t += step) tick(step); renderer.render(scene, camera); },
     startIntro, startDrive, startField, toMenu,
-    input, save, get intro() { return intro && intro.debug; }, get calls() { return renderer.info.render.calls + ' calls ' + renderer.info.render.triangles + ' tris'; }, hideUI() { document.querySelector('#menu').classList.remove('show'); },
+    camera, scene, look(px, py, pz, lx, ly, lz) { camera.position.set(px, py, pz); camera.lookAt(lx, ly, lz); renderer.render(scene, camera); },
+    input, save, get intro() { return intro && intro.debug; }, get field() { return field && field.debug; }, get calls() { return renderer.info.render.calls + ' calls ' + renderer.info.render.triangles + ' tris'; }, hideUI() { document.querySelector('#menu').classList.remove('show'); },
   };
 }
 

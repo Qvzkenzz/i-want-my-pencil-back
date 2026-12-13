@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getModel, bakeStatic, instanceModel, uniqueMaterials } from './models.js';
+import { getModel, bakeStatic, instanceModel, instanceVariants, uniqueMaterials, hueShift } from './models.js';
 import { textTexture, sstep } from './core.js';
 
 export const FIELD = { cx: 0, cz: 330, hx: 40, hz: 40 };
@@ -11,7 +11,22 @@ export const CAR_START = new THREE.Vector3(6, 0, 15);
 export const PARK_SPOT = new THREE.Vector3(-6, 0, 283);
 export const MOON_POS = new THREE.Vector3(300, 900, 760);
 export const MOON_R = 80;
-export const SCHOOL_WINDOW = new THREE.Vector3(7.5, 5.3, 5.0); // 2nd-floor window, front face
+export const SCHOOL_WINDOW = new THREE.Vector3(7.5, 5.3, 5.0); // 2nd-floor window, front face (measured from the model at build time)
+
+/** z of the first front-facing surface of obj at world (x, y), casting from +z */
+function frontZ(obj, x, y, fallback) {
+  obj.updateMatrixWorld(true);
+  const hit = new THREE.Raycaster(new THREE.Vector3(x, y, 400), new THREE.Vector3(0, 0, -1)).intersectObject(obj, true)[0];
+  return hit ? hit.point.z : fallback;
+}
+function board(text, w, h, ink, bg) {
+  const g = new THREE.Group();
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, h + 0.12, 0.08), new THREE.MeshLambertMaterial({ color: bg, flatShading: true }));
+  b.castShadow = true; g.add(b);
+  const t = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: textTexture(text, { w: 1024, h: Math.round(1024 * h / w), color: ink, size: Math.round(900 * h / w) }), transparent: true }));
+  t.position.z = 0.045; g.add(t);
+  return g;
+}
 
 const ROAD_PTS = [[6, 12], [9, 40], [22, 74], [16, 114], [-10, 150], [-20, 190], [-8, 230], [0, 260], [0, 287]]
   .map(([x, z]) => new THREE.Vector3(x, 0, z));
@@ -128,20 +143,25 @@ export function buildOutdoor() {
   const pen = new THREE.Mesh(new THREE.BoxGeometry(22, 0.06, 14), new THREE.MeshLambertMaterial({ color: '#b39a6c' }));
   pen.position.set(0, 0, 282); pen.receiveShadow = true; world.add(pen);
 
-  /* ---- school ---- */
+  /* ---- school (Hyper3D) ---- */
   {
-    const school = bakeStatic(getModel('M_school'));
+    const school = getModel('M_school');
+    const sb = new THREE.Box3().setFromObject(school), ssz = sb.getSize(new THREE.Vector3());
+    school.position.set(0, 0, 6.6 - sb.max.z);
     world.add(school);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.7, 0.8), new THREE.MeshLambertMaterial({ map: textTexture('OAKRIDGE HIGH SCHOOL', { w: 1024, h: 144, color: '#2f5d8a', size: 96 }), transparent: true }));
-    sign.position.set(0, 4.4, 5.135); world.add(sign);
-    colliders.push({ box: [-12.5, 12.5, -5.5, 5.5] });
-    // other parked cars & bins
-    const parkedCols = ['#4f86c6', '#e6e1d3', '#c0473f', '#5aa469'];
+    // the pencil smashes out of the upper-right window next to the clock
+    const wx = ssz.x * 0.5 * 0.394, wy = ssz.y * 0.615;
+    SCHOOL_WINDOW.set(wx, wy, frontZ(school, wx, wy, 5) + 0.03);
+    const facade = frontZ(school, -ssz.x * 0.3, ssz.y * 0.4, 5);
+    const sign = board('OAKRIDGE PRIMARY', 6.2, 0.9, '#fdf6e3', '#2f5d8a');
+    sign.position.set(0, ssz.y * 0.86, facade - 0.6); sign.rotation.x = -0.12; world.add(sign);
+    colliders.push({ box: [-ssz.x / 2, ssz.x / 2, school.position.z + sb.min.z, facade + 0.2] });
+    // other parked cars: the user's car, repainted with a hue shift
+    const paints = [[3.3, 1], [1.7, 1], [0, 0.12], [-0.45, 1.1]];
     [-13, -9.4, -2.2, 12.2].forEach((x, i) => {
-      const c = uniqueMaterials(getModel('M_car'));
-      c.traverse((o) => { if (o.isMesh && o.material.name === 'car_body') o.material.color.set(parkedCols[i]); });
-      const b = bakeStatic(c); b.position.set(x, 0, 19.6); b.rotation.y = Math.PI; world.add(b);
-      colliders.push({ x, z: 19.6, r: 1.6 }, { x, z: 18.2, r: 1.3 }, { x, z: 21, r: 1.3 });
+      const c = hueShift(getModel('M_car'), paints[i][0], paints[i][1]);
+      c.position.set(x, 0, 19.6); c.rotation.y = Math.PI; world.add(c);
+      colliders.push({ x, z: 19.6, r: 1.15 }, { x, z: 18.3, r: 1.0 }, { x, z: 20.9, r: 1.0 });
     });
   }
 
@@ -154,8 +174,9 @@ export function buildOutdoor() {
     for (let z = z0 + seg / 2; z < z1; z += seg) { add(x0, z, Math.PI / 2); add(x1, z, Math.PI / 2); }
     world.add(instanceModel('M_fence', mats));
     const gp = getModel('M_signpost'); gp.position.set(4.5, 0, 286); gp.rotation.y = Math.PI; world.add(gp);
-    const signT = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.42), new THREE.MeshLambertMaterial({ map: textTexture('THE FIELD', { w: 512, h: 160, color: '#5b3a1e', size: 110 }), transparent: true }));
-    signT.position.set(0.3, 1.55, 0.116); gp.add(signT);
+    gp.rotation.y = 0; const sz0 = frontZ(gp, 4.5, 1.3, 286.1) - 286; gp.rotation.y = Math.PI;
+    const signT = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.3), new THREE.MeshLambertMaterial({ map: textTexture('THE FIELD', { w: 512, h: 160, color: '#4a2c14', size: 110 }), transparent: true }));
+    signT.position.set(0.02, 1.3, sz0 + 0.012); gp.add(signT);
   }
   /* field soil under the tall grass */
   {
@@ -165,16 +186,23 @@ export function buildOutdoor() {
     path.rotation.x = -Math.PI / 2; path.position.set(0, 0.014, 296.5); path.receiveShadow = true; world.add(path);
   }
 
-  /* ---- shop + sell cart ---- */
+  /* ---- shop stall + sell cart (the user's models) ---- */
   {
-    const shop = getModel('M_shop'); shop.position.copy(SHOP_POS); shop.rotation.y = Math.PI; world.add(shop);
-    const sT = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.5), new THREE.MeshLambertMaterial({ map: textTexture('SHOP', { w: 512, h: 128, color: '#b8452f', size: 110 }), transparent: true }));
-    sT.position.set(0, 3.35, 0.665); shop.add(sT);
-    colliders.push({ box: [SHOP_POS.x - 1.7, SHOP_POS.x + 1.7, SHOP_POS.z - 0.7, SHOP_POS.z + 0.7] });
-    const cart = getModel('M_sellcart'); cart.position.copy(SELL_POS); cart.rotation.y = Math.PI; world.add(cart);
-    const cT = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.45), new THREE.MeshLambertMaterial({ map: textTexture('SELL', { w: 256, h: 128, color: '#1f6b34', size: 96 }), transparent: true }));
-    cT.position.set(0, 1.9, 0.785); cart.add(cT);
-    colliders.push({ box: [SELL_POS.x - 2.3, SELL_POS.x + 1.2, SELL_POS.z - 0.9, SELL_POS.z + 0.9] });
+    const shop = getModel('M_shop');
+    const hb = new THREE.Box3().setFromObject(shop), hs = hb.getSize(new THREE.Vector3());
+    const sz = frontZ(shop, 0, hs.y * 0.82, hb.max.z);
+    const sT = board('GARDEN SHOP', 2.4, 0.5, '#fdf6e3', '#b8452f'); sT.position.set(0, hs.y + 0.32, sz - 0.2); shop.add(sT);
+    const cbz = frontZ(shop, hs.x * 0.255, hs.y * 0.49, hb.max.z);
+    const chalk = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.36), new THREE.MeshLambertMaterial({ map: textTexture('OPEN', { w: 512, h: 300, color: '#f1f1e8', font: 'Gochi Hand, Itim', size: 120 }), transparent: true }));
+    chalk.position.set(hs.x * 0.255, hs.y * 0.49, cbz + 0.012); shop.add(chalk);
+    shop.position.copy(SHOP_POS); shop.rotation.y = Math.PI; world.add(shop);
+    colliders.push({ box: [SHOP_POS.x - hs.x / 2, SHOP_POS.x + hs.x / 2, SHOP_POS.z - hs.z / 2, SHOP_POS.z + hs.z / 2] });
+    const cart = getModel('M_sellcart');
+    const cb = new THREE.Box3().setFromObject(cart), cs = cb.getSize(new THREE.Vector3());
+    const cz = frontZ(cart, 0.1, cs.y * 0.86, cb.max.z);
+    const cT = board('SELL GRASS', 1.5, 0.36, '#fdf6e3', '#1f6b34'); cT.position.set(0.1, cs.y + 0.25, cz - 0.15); cart.add(cT);
+    cart.position.copy(SELL_POS); cart.rotation.y = Math.PI; world.add(cart);
+    colliders.push({ box: [SELL_POS.x - cs.x / 2, SELL_POS.x + cs.x / 2, SELL_POS.z - cs.z / 2, SELL_POS.z + cs.z / 2] });
   }
 
   /* ---- vegetation ---- */
@@ -193,17 +221,46 @@ export function buildOutdoor() {
         if (collR && Math.hypot(x, z - 150) < 330) colliders.push({ x, z, r: collR * s });
       }
     };
-    place(trees, 230, 15, 520, 3, [0.9, 1.6], 0.55);
-    place(pines, 160, 40, 620, 3, [1.1, 2.2], 0.5);
-    place(bushes, 140, 12, 400, 1.5, [0.7, 1.4], 0.6);
+    place(trees, 180, 15, 520, 3, [0.9, 1.6], 0.55);
+    place(pines, 115, 40, 620, 3, [1.1, 2.2], 0.5);
+    place(bushes, 120, 12, 400, 1.5, [0.7, 1.4], 0.6);
     place(rocks, 70, 12, 450, 1.5, [0.6, 1.8], 0.8);
-    place(flowers, 420, 6, 260, 0.5, [0.8, 1.3], 0);
+    place(flowers, 320, 6, 260, 0.5, [0.8, 1.3], 0);
     // flowers inside the field too, between grass
     for (let i = 0; i < 160; i++) {
       const x = GRASS_AREA.x0 + rnd() * (GRASS_AREA.x1 - GRASS_AREA.x0), z = GRASS_AREA.z0 + rnd() * (GRASS_AREA.z1 - GRASS_AREA.z0);
       flowers.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion(), new THREE.Vector3(1, 1.4, 1)));
     }
-    world.add(instanceModel('M_tree', trees), instanceModel('M_pine', pines), instanceModel('M_bush', bushes), instanceModel('M_rock', rocks), instanceModel('M_flower', flowers, { cast: false }));
+    // only vegetation near where the camera goes casts shadows (far shadows are never seen; saves the shadow pass)
+    const near = (m) => { const v = new THREE.Vector3().setFromMatrixPosition(m); return isFlatZone(v.x, v.z, 24); };
+    const both = (variants, arr, opts = {}) => {
+      world.add(instanceVariants(variants, arr.filter(near), opts, rnd), instanceVariants(variants, arr.filter((m) => !near(m)), { ...opts, cast: false }, rnd));
+    };
+    both([['N_tree_green', 3], ['N_tree_orange', 1.2], ['N_tree_lime', 1.5], ['N_tree_dead', 0.25]], trees);
+    both([['N_pine_a', 1], ['N_pine_b', 1]], pines);
+    both([['N_bush_berry', 1], ['N_bush_leaf', 1.3]], bushes);
+    both([['N_rock_a', 1], ['N_rock_moss', 1], ['N_rock_b', 1], ['N_rock_moss2', 1], ['N_rock_flat', 0.4]], rocks);
+    world.add(instanceVariants([['N_flower_y', 1], ['N_flower_p', 1], ['N_flower_w', 1], ['N_flower_v', 1], ['N_flowers', 0.8], ['N_grass', 0.5]], flowers, { cast: false }, rnd));
+    // little nature details: stumps, logs, mushrooms, hay bales
+    const stumps = [], logs = [], mush = [], tufts = [];
+    place(stumps, 26, 14, 330, 2, [0.9, 1.4], 0.4);
+    place(logs, 18, 16, 330, 2.5, [1.0, 1.5], 0.5);
+    place(mush, 60, 10, 300, 0.8, [0.8, 1.6], 0);
+    place(tufts, 110, 6, 220, 0.3, [0.8, 1.5], 0);
+    world.add(instanceModel('N_stump', stumps, { cast: false }), instanceModel('N_log', logs, { cast: false }), instanceModel('N_mush', mush, { cast: false }), instanceModel('N_grass', tufts, { cast: false }));
+    const hay = [[-15, 276, 0.3], [-13.2, 275.2, 1.2], [-14.3, 277.4, 2.0], [15.5, 278, 0.8], [36, 288, 0.2], [-36, 287, 1.4]]
+      .map(([x, z, r]) => { colliders.push({ x, z, r: 0.7 }); return new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r), new THREE.Vector3(1.6, 1.6, 1.6)); });
+    world.add(instanceModel('N_hay', hay));
+    // scarecrow watching over the field
+    const sc = getModel('N_scarecrow'); sc.position.set(-33, 0, 364); sc.rotation.y = 0.5; sc.scale.setScalar(1.15); world.add(sc);
+    const sc2 = getModel('N_scarecrow'); sc2.position.set(31, 0, 352); sc2.rotation.y = -0.6; world.add(sc2);
+    // duck pond beside the field
+    const pond = getModel('N_pond'); pond.scale.set(7, 1, 7); pond.position.set(30, 0.02, 276); world.add(pond);
+    // birds perched along the field fence
+    for (const [x, z, r] of [[-12.3, 290, 0.4], [20.1, 290, -0.6], [40, 318, 1.6], [-40, 341, -1.4], [9.4, 370, 2.9]]) {
+      const b = getModel('N_bird'); b.position.set(x, 1.08, z); b.rotation.y = r; world.add(b);
+    }
+
     // a few trees in front of the school for framing
     const extra = [[-18, 2], [18, 3], [-20, 12], [20, 15], [-24, 30], [26, 40]].map(([x, z]) => new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion(), new THREE.Vector3(1.3, 1.3, 1.3)));
     extra.forEach((m) => { const p = new THREE.Vector3().setFromMatrixPosition(m); colliders.push({ x: p.x, z: p.z, r: 0.7 }); });
@@ -233,18 +290,36 @@ export function buildOutdoor() {
     world.add(clouds);
   }
 
-  /* ---- moon ---- */
+  /* ---- butterflies fluttering over the field ---- */
+  const butterflies = [];
+  {
+    const rnd = mulberry(11);
+    for (let i = 0; i < 14; i++) {
+      const b = getModel('N_butterfly');
+      b.userData = { c: new THREE.Vector3(GRASS_AREA.x0 + rnd() * 75, 0, GRASS_AREA.z0 - 8 + rnd() * 70), ph: rnd() * 10, sp: 0.4 + rnd() * 0.5, r: 1.5 + rnd() * 3, s: 1.6 + rnd() * 0.8 };
+      world.add(b); butterflies.push(b);
+    }
+  }
+
+  /* ---- moon (from the user's nature pack) ---- */
   const moon = uniqueMaterials(getModel('M_moon'));
   moon.scale.setScalar(MOON_R);
   moon.position.copy(MOON_POS);
-  moon.traverse((o) => { if (o.isMesh) { o.material.fog = false; o.material.emissive = new THREE.Color('#bdb9a8'); o.material.emissiveIntensity = 0.35; o.castShadow = false; o.receiveShadow = false; } });
+  moon.traverse((o) => { if (o.isMesh) { o.material.fog = false; o.material.emissive = new THREE.Color('#d8d3c0'); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.55; o.castShadow = false; o.receiveShadow = false; } });
   world.add(moon);
 
-  world.userData = { clouds, moon };
+  world.userData = { clouds, moon, butterflies, t: 0 };
   return world;
 }
 
 export function updateOutdoor(world, dt) {
+  const u = world.userData; u.t += dt;
+  for (const b of u.butterflies) {
+    const d = b.userData, t = u.t * d.sp + d.ph;
+    b.position.set(d.c.x + Math.sin(t) * d.r + Math.sin(t * 2.3) * 0.6, 1.0 + Math.sin(t * 1.7) * 0.35 + Math.abs(Math.sin(u.t * 9 + d.ph)) * 0.08, d.c.z + Math.cos(t * 0.8) * d.r);
+    b.rotation.y = Math.atan2(Math.cos(t), -Math.sin(t) * 0.8) ;
+    b.scale.set(d.s * (0.2 + 0.8 * Math.abs(Math.cos(u.t * 18 + d.ph))), d.s, d.s);
+  }
   for (const c of world.userData.clouds.children) {
     c.position.x += c.userData.v * dt;
     if (c.position.x > 720) c.position.x = -720;

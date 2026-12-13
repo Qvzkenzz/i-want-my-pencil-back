@@ -1,26 +1,17 @@
 import * as THREE from 'three';
-import { getModel, Rig } from './models.js';
+import { getModel } from './models.js';
 import { camera, input, audio, placeSun, clamp, damp, dampAngle, lerp, isTouch } from './core.js';
 import { CAR_START, GATE, PARK_SPOT, distToRoad, collide, heightAt } from './outdoor.js';
 import { ui } from './ui.js';
 
 export function createCar() {
+  // the user's car model (one solid textured mesh: tinted glass, no separate wheels)
   const model = getModel('M_car');
   const root = new THREE.Group();
   const body = new THREE.Group();
-  const wheels = {};
-  for (const n of ['FL', 'FR', 'RL', 'RR']) wheels[n] = model.getObjectByName('car_wheel_' + n);
-  [...model.children].forEach((ch) => { if (!ch.name.startsWith('car_wheel_')) body.add(ch); });
-  for (const w of Object.values(wheels)) { w.rotation.order = 'YXZ'; root.add(w); }
+  body.add(model);
   root.add(body);
-  // driver (UK: right-hand seat = -X when facing +Z)
-  const driver = new Rig('student');
-  driver.model.scale.setScalar(0.92);
-  driver.sit(0.62);
-  driver.r('armL', -1.2, 0, 0.1); driver.r('armR', -1.2, 0, -0.1); driver.r('forearmL', -0.4); driver.r('forearmR', -0.4);
-  driver.root.position.set(-0.38, 0, 0.15);
-  body.add(driver.root);
-  return { root, body, wheels, driver };
+  return { root, body, wheels: {}, driver: null };
 }
 
 export function createDrive(ctx) {
@@ -103,8 +94,7 @@ export function createDrive(ctx) {
       w.rotation.x = st.spin;
       w.rotation.y = n[0] === 'F' ? st.steer : 0;
     }
-    car.driver.r('armL', -1.2, 0, 0.1 + st.steer * 0.5); car.driver.r('armR', -1.2, 0, -0.1 + st.steer * 0.5);
-    car.driver.r('head', 0, st.steer * 0.6, 0);
+    car.body.position.y += Math.sin(st.t * 47) * 0.004 * Math.min(1, Math.abs(st.v) / 6);
 
     // ---- audio ----
     audio.loop('engine', 0.28 + Math.abs(st.v) / VMAX * 0.25, 0.75 + Math.abs(st.v) / VMAX * 0.9 + (thr > 0 ? 0.08 : 0));
@@ -139,7 +129,6 @@ export function createDrive(ctx) {
       audio.stopLoop('engine', 0.5);
       car.root.position.copy(PARK_SPOT); car.root.rotation.y = 0.4;
       car.body.rotation.set(0, 0, 0); car.body.position.y = 0;
-      car.driver.root.visible = false;
       ui.navArrow(null);
     },
   };

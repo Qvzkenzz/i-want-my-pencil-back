@@ -141,6 +141,7 @@ body.shake #app { animation: shake .3s; }
 .item { display: grid; grid-template-rows: auto auto 1fr auto; gap: 2px; padding: 10px; border-radius: 16px; border: 3px solid var(--ink); background: #fff; color: var(--ink); text-align: left; box-shadow: 0 4px 0 rgba(59,38,24,.35); transition: transform .12s; }
 .item:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(59,38,24,.35); }
 .item .ic { font-size: 30px; }
+.item .ic img { width: 64px; height: 64px; object-fit: contain; display: block; filter: drop-shadow(0 3px 0 rgba(59,38,24,.25)); pointer-events: none; }
 .item .nm { font-family: var(--title); font-size: 19px; }
 .item .ds { font-size: 13px; opacity: .8; }
 .item .pr { display: flex; align-items: center; gap: 5px; font-family: var(--title); font-size: 19px; margin-top: 4px; }

@@ -37,7 +37,7 @@ root.innerHTML = `
     <span class="cursor">${CURSOR_SVG}</span>
   </nav>
   <div class="menu-foot">
-    <div>Models built in Higgsfield 3D Jutsu · Voices &amp; sound by ElevenLabs</div>
+    <div>3D models &amp; animation by Hyper3D Rodin · Voices &amp; sound by ElevenLabs</div>
   </div>
   <div class="menu-keys"><span class="k">↑</span><span class="k">↓</span> Move <span class="k wide">Enter</span> Select</div>
   <div class="menu-ver">I Want My Pencil Back · Early Access v0.1</div>
@@ -161,7 +161,7 @@ function renderShop() {
     const owned = !!save.owned[u.id], locked = u.req && !save.owned[u.req];
     const afford = save.coins >= u.price;
     return `<button class="item ${owned ? 'owned' : ''} ${locked ? 'locked' : ''} ${!owned && !locked && afford ? 'afford' : ''}" data-buy="${u.id}" ${owned || locked ? 'disabled' : ''}>
-      <span class="ic">${u.icon}</span><span class="nm">${u.name}</span><span class="ds">${locked ? 'Unlock the previous bag first' : u.desc}</span>
+      <span class="ic">${u.img ? `<img src="/icons/${u.img}.png" alt="" draggable="false">` : u.icon}</span><span class="nm">${u.name}</span><span class="ds">${locked ? 'Unlock the previous bag first' : u.desc}</span>
       <span class="pr">${owned ? 'Owned ✓' : `<span class="coin-i"></span>${u.price}`}</span></button>`;
   }).join('');
   root.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => { if (shopBuy && shopBuy(b.dataset.buy)) { renderShop(); } }));
