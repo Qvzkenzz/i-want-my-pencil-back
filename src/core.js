@@ -130,7 +130,31 @@ class AudioSys {
     this.apply();
   }
   apply() { this.musicBus.gain.value = settings.music; this.sfxBus.gain.value = settings.sfx; }
-  unlock() { if (this.ctx.state !== 'running') this.ctx.resume(); }
+  /**
+   * Browsers start audio "suspended" until the player touches/clicks/presses a key.
+   * iPhone/iPad also mute Web Audio when the silent switch is on unless the page uses the "playback" session.
+   */
+  unlock() {
+    const ctx = this.ctx;
+    try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (_) {}
+    if (ctx.state !== 'running') { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+    if (!this._primed) {
+      this._primed = true;
+      // classic iOS unlock: play a 1-sample silent buffer inside the gesture
+      try { const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0); } catch (_) {}
+      // an <audio> element playing silence moves older iOS into the "playback" category (ignores the mute switch)
+      try {
+        const el = document.createElement('audio');
+        el.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=';
+        el.loop = true; el.setAttribute('playsinline', ''); el.volume = 0.01;
+        const pp = el.play(); if (pp && pp.catch) pp.catch(() => {});
+        this._silent = el;
+      } catch (_) {}
+    }
+  }
+  /** resume after pause / tab switch (iOS can leave the context "interrupted") */
+  resume() { if (this.ctx.state !== 'running') { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); } }
+  suspend() { if (this.ctx.state === 'running') { const p = this.ctx.suspend(); if (p && p.catch) p.catch(() => {}); } }
   async load(names, onEach) {
     await Promise.all(names.map(async (n) => {
       try {
@@ -166,6 +190,8 @@ class AudioSys {
   stopAll(fade = 0.4) { for (const k of Object.keys(this.loops)) this.stopLoop(k, fade); }
 }
 export const audio = new AudioSys();
+// unlock audio on the very first interaction anywhere on the page (menu buttons, canvas, keyboard)
+for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) document.addEventListener(ev, () => audio.unlock(), { capture: true, passive: true });
 
 /* ---------------- input ---------------- */
 export const input = {

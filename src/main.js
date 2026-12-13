@@ -161,21 +161,21 @@ function disposeAll() {
 
 /* pause / in-game menu button */
 ui.onPause((act) => {
-  if (act === 'open') { if (state === 'menu') return; paused = true; ui.pause(true); audio.ctx.suspend?.(); }
-  else if (act === 'resume') { paused = false; ui.pause(false); audio.ctx.resume(); }
+  if (act === 'open') { if (state === 'menu') return; paused = true; ui.pause(true); audio.suspend(); }
+  else if (act === 'resume') { paused = false; ui.pause(false); audio.resume(); }
   else if (act === 'settings') { ui.pause(false); ui.settings(() => ui.pause(true)); }
-  else if (act === 'mainmenu') { audio.ctx.resume(); if (field) field.persist(); ui.fade(1, 0.35); setTimeout(toMenu, 380); }
+  else if (act === 'mainmenu') { audio.resume(); if (field) field.persist(); ui.fade(1, 0.35); setTimeout(toMenu, 380); }
 });
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     if (state === 'intro' && !paused) { skipIntro(); return; }
     if (state === 'drive' || state === 'field') {
-      if (paused) { paused = false; ui.pause(false); audio.ctx.resume(); }
-      else { paused = true; ui.pause(true); audio.ctx.suspend?.(); }
+      if (paused) { paused = false; ui.pause(false); audio.resume(); }
+      else { paused = true; ui.pause(true); audio.suspend(); }
     }
   }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'drive' || state === 'field')) { paused = true; ui.pause(true); audio.ctx.suspend?.(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'drive' || state === 'field')) { paused = true; ui.pause(true); audio.suspend(); } });
 
 let skipping = false;
 function skipIntro() {
@@ -244,7 +244,7 @@ if (location.search.includes('debug')) {
     freeze(v) { frozen = v; },
     advance(sec, step = 1 / 30) { for (let t = 0; t < sec; t += step) tick(step); renderer.render(scene, camera); },
     startIntro, startDrive, startField, toMenu,
-    camera, scene, look(px, py, pz, lx, ly, lz) { camera.position.set(px, py, pz); camera.lookAt(lx, ly, lz); renderer.render(scene, camera); },
+    audio, camera, scene, look(px, py, pz, lx, ly, lz) { camera.position.set(px, py, pz); camera.lookAt(lx, ly, lz); renderer.render(scene, camera); },
     input, save, get intro() { return intro && intro.debug; }, get field() { return field && field.debug; }, get calls() { return renderer.info.render.calls + ' calls ' + renderer.info.render.triangles + ' tris'; }, hideUI() { document.querySelector('#menu').classList.remove('show'); },
   };
 }
