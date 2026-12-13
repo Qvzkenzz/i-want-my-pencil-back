@@ -158,7 +158,7 @@ class AudioSys {
   async load(names, onEach) {
     await Promise.all(names.map(async (n) => {
       try {
-        const r = await fetch(`/audio/${n}.mp3`);
+        const r = await fetch(`/audio/${n}.mp3?v=2`); // bump when sound files change (they are cached for a week)
         const ab = await r.arrayBuffer();
         this.buf[n] = await new Promise((res, rej) => this.ctx.decodeAudioData(ab, res, rej));
       } catch (e) { console.warn('audio', n, e); }
